@@ -66,7 +66,7 @@ def main():
             diff = None if got is None else (got - calc) / calc * 100
             checks.append({"model": Path(model).name, "config": a.config.name, "cache_type": ct, "ctx": a.ctx,
                            "cells": rep.get("cells"), "calc_mib": round(calc, 2), "server_mib": got,
-                           "diff_pct": None if diff is None else round(diff, 2), "server_log": str(log.relative_to(ROOT)),
+                           "diff_pct": None if diff is None else round(diff, 2), "server_log": log.relative_to(ROOT).as_posix(),
                            "argv": [Path(argv[0]).name] + argv[1:]})
             print(f"{ct:>5}: tính {calc:8.2f} MiB · server {got if got is not None else '?':>8} MiB · lệch "
                   f"{'?' if diff is None else f'{diff:+.2f} %'}")

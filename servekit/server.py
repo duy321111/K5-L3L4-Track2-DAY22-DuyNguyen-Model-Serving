@@ -12,10 +12,15 @@ from pathlib import Path
 
 
 def find(binary: str) -> str:
-    """Find a llama.cpp binary: $LLAMA_BIN_DIR first, then PATH."""
-    d = os.environ.get("LLAMA_BIN_DIR")
-    if d and (Path(d) / binary).exists():
-        return str(Path(d) / binary)
+    """Find a llama.cpp binary: $LLAMA_BIN_DIR first, then models/llama-bin, then PATH."""
+    local_bin = Path(__file__).resolve().parents[1] / "models" / "llama-bin"
+    for d in (os.environ.get("LLAMA_BIN_DIR"), str(local_bin) if local_bin.is_dir() else None):
+        if d:
+            hit = shutil.which(binary, path=d)
+            if hit:
+                return hit
+            if (Path(d) / binary).exists():
+                return str(Path(d) / binary)
     p = shutil.which(binary)
     if not p:
         raise SystemExit(
@@ -66,7 +71,10 @@ def llama_server(model: str, port: int = 8792, ctx: int = 4096, parallel: int = 
             time.sleep(0.4)
         yield url, argv
     finally:
-        proc.send_signal(signal.SIGINT)
+        if os.name == "nt":
+            proc.terminate()
+        else:
+            proc.send_signal(signal.SIGINT)
         try:
             proc.wait(timeout=20)
         except subprocess.TimeoutExpired:

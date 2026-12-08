@@ -1,6 +1,6 @@
 {
- "max_mean_kld": null,
- "min_same_top_pct": null,
- "max_vi_drop_pts": null,
- "why": ""
+ "max_mean_kld": 0.05,
+ "min_same_top_pct": 90,
+ "max_vi_drop_pts": 5,
+ "why": "Trợ lý vận hành LogiX-VN cần trích xuất chính xác mã đơn, biển số và gọi tool đúng schema nên giới hạn mean KLD <= 0.05, trùng token đầu >= 90%, và không tụt quá 5 điểm % (1-2/30 câu tiếng Việt) so với bản 16-bit."
 }

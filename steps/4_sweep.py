@@ -23,8 +23,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
+from pathlib import Path
 
-from _common import ROOT, find_model, save, stamp, table
+from _common import ROOT, find_model, keep_awake, save, stamp, table
 
 from servekit import svgplot
 from servekit.client import complete_sync
@@ -71,36 +72,37 @@ def main():
     per_slot = 4096 if a.n_predict <= 512 else 8192  # 3k-token prompt + output must fit in one slot
 
     rates, curves = a.rates, []
-    for np_ in a.np:
-        log = ROOT / "results" / "logs" / f"sweep-np{np_}.log"
-        with llama_server(model, a.port, per_slot * np_, np_, log=log) as (url, argv):
-            # Warm-up: llama.cpp keeps one cache PER SLOT. np requests at once put the shared prefix into every slot
-            # (otherwise the first requests of the sweep pay a cold 3k-token prefill on each new slot).
-            warm = asyncio.run(warm_up(url, make, np_))
-            alone = complete_sync(url, make(19_999))  # one request with the server otherwise idle
-            if not alone.ok or not all(w.ok for w in warm):
-                raise SystemExit(f"Warm-up lỗi: {[w.error for w in warm + [alone] if not w.ok][:2]}")
-            print(f"-np {np_}: warm-up {len(warm)} request, 1 request một mình: TTFT {alone.ttft:.2f}s, cả request {alone.e2e:.2f}s, "
-                  f"cache_n {alone.timings.get('cache_n')}")
-            if not rates:  # one slot alone serves ~1/e2e req/s
-                mu = 1 / alone.e2e
-                rates = sorted({round(mu * f, 3) for f in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)})
-                print(f"rate tự chọn: {rates}")
-            pts = []
-            for rate in rates:
-                # same seed at every level and every -np: one arrival pattern, only squeezed faster (common random numbers)
-                res, wall = asyncio.run(run_open_loop(url, make, rate, a.n, seed=a.seed, burstiness=a.burstiness, timeout=a.timeout))
-                s = summarize(res, wall, a.slo_ttft, a.slo_itl, offered_rps=rate)
-                pts.append({"rate": rate, **s, "requests": [{k: x.row()[k] for k in ("ok", "ttft_s", "e2e_s", "prompt_n", "cache_n")}
-                                                             for x in res]})
-                print(f"  -np {np_}  rate {rate:6.3f}/s  p95 TTFT {s['ttft_p95_s'] or math.nan:7.2f}s  ITL p50 "
-                      f"{(s['itl_p50_s'] or math.nan) * 1000:5.0f}ms  xong {s['achieved_rps']:.2f}/s  goodput {s['goodput_rps'] or 0:.3f}/s"
-                      f"{'' if s['stable'] else '  ⚠ hàng chờ đang dài ra'}{'  lỗi ' + str(s['n_err']) if s['n_err'] else ''}")
-                if (s["ttft_p95_s"] and s["ttft_p95_s"] > a.stop_factor * a.slo_ttft) or (s["stable"] is False and len(pts) >= 2
-                                                                                         and pts[-2].get("stable") is False):
-                    break  # two unstable levels in a row: the rest of the ladder only costs time
-        k = knee(pts, a.slo_ttft)
-        curves.append({"np": np_, "ctx": per_slot * np_, "argv": [argv[0].split("/")[-1]] + argv[1:], "points": pts, "knee_rate": k})
+    with keep_awake():
+        for np_ in a.np:
+            log = ROOT / "results" / "logs" / f"sweep-np{np_}.log"
+            with llama_server(model, a.port, per_slot * np_, np_, ["--cache-ram", "0", "-t", "4", "-tb", "10", "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on"], log=log) as (url, argv):
+                # Warm-up: llama.cpp keeps one cache PER SLOT. np requests at once put the shared prefix into every slot
+                # (otherwise the first requests of the sweep pay a cold 3k-token prefill on each new slot).
+                warm = asyncio.run(warm_up(url, make, np_))
+                alone = complete_sync(url, make(19_999))  # one request with the server otherwise idle
+                if not alone.ok or not all(w.ok for w in warm):
+                    raise SystemExit(f"Warm-up lỗi: {[w.error for w in warm + [alone] if not w.ok][:2]}")
+                print(f"-np {np_}: warm-up {len(warm)} request, 1 request một mình: TTFT {alone.ttft:.2f}s, cả request {alone.e2e:.2f}s, "
+                      f"cache_n {alone.timings.get('cache_n')}")
+                if not rates:  # one slot alone serves ~1/e2e req/s
+                    mu = 1 / alone.e2e
+                    rates = sorted({round(mu * f, 3) for f in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)})
+                    print(f"rate tự chọn: {rates}")
+                pts = []
+                for rate in rates:
+                    # same seed at every level and every -np: one arrival pattern, only squeezed faster (common random numbers)
+                    res, wall = asyncio.run(run_open_loop(url, make, rate, a.n, seed=a.seed, burstiness=a.burstiness, timeout=a.timeout))
+                    s = summarize(res, wall, a.slo_ttft, a.slo_itl, offered_rps=rate)
+                    pts.append({"rate": rate, **s, "requests": [{k: x.row()[k] for k in ("ok", "ttft_s", "e2e_s", "prompt_n", "cache_n")}
+                                                                 for x in res]})
+                    print(f"  -np {np_}  rate {rate:6.3f}/s  p95 TTFT {s['ttft_p95_s'] or math.nan:7.2f}s  ITL p50 "
+                          f"{(s['itl_p50_s'] or math.nan) * 1000:5.0f}ms  xong {s['achieved_rps']:.2f}/s  goodput {s['goodput_rps'] or 0:.3f}/s"
+                          f"{'' if s['stable'] else '  ⚠ hàng chờ đang dài ra'}{'  lỗi ' + str(s['n_err']) if s['n_err'] else ''}")
+                    if len(pts) >= 4 and ((s["ttft_p95_s"] and s["ttft_p95_s"] > a.stop_factor * a.slo_ttft) or (s["stable"] is False
+                                                                                                                  and pts[-2].get("stable") is False)):
+                        break  # two unstable levels in a row: the rest of the ladder only costs time
+            k = knee(pts, a.slo_ttft)
+            curves.append({"np": np_, "ctx": per_slot * np_, "argv": [Path(argv[0]).name] + argv[1:], "points": pts, "knee_rate": k})
 
     print(table([[c["np"], c["knee_rate"], max((p["goodput_rps"] or 0) for p in c["points"]),
                   next((f"{p['itl_p50_s'] * 1000:.0f}" for p in c["points"] if p["itl_p50_s"]), None)] for c in curves],
@@ -114,7 +116,7 @@ def main():
                   [{"name": f"-np {c['np']}", "pts": [(p["rate"], p["ttft_p95_s"]) for p in c["points"]]} for c in curves],
                   title=f"p95 TTFT theo tốc độ đến (open-loop, {a.prefix} prefix)", xlabel="request/giây", ylabel="p95 TTFT (s)",
                   hline=(a.slo_ttft, f"SLO {a.slo_ttft:g} s"), marks=marks, ymax=max(a.slo_ttft * a.stop_factor, a.slo_ttft * 1.5))
-    save("sweep.json", stamp(f"llama.cpp {version()}", model=model.split("/")[-1], slo={"ttft_p95_s": a.slo_ttft, "itl_s": a.slo_itl},
+    save("sweep.json", stamp(f"llama.cpp {version()}", model=Path(model).name, slo={"ttft_p95_s": a.slo_ttft, "itl_s": a.slo_itl},
                              load={"kind": "open-loop poisson", "burstiness": a.burstiness, "n_per_rate": a.n, "n_predict": a.n_predict,
                                    "ignore_eos": True, "prefix": a.prefix, "seed": a.seed}, rates=rates, curves=curves))
 

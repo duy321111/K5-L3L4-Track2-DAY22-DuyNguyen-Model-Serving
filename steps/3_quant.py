@@ -71,7 +71,7 @@ def kld(model: str, base: str, ctx: int, chunks: int, log: Path) -> dict:
     res = {"mean_kld": grab(r"Mean\s+KLD:\s*" + _NUM), "kld_99": grab(r"99\.0%\s+KLD:\s*" + _NUM),
            "same_top_pct": grab(r"Same top p:\s*" + _NUM), "ppl_q": grab(r"Mean PPL\(Q\)\s*:\s*" + _NUM),
            "ppl_base": grab(r"Mean PPL\(base\)\s*:\s*" + _NUM), "ppl_ratio": grab(r"Mean PPL\(Q\)/PPL\(base\)\s*:\s*" + _NUM),
-           "ctx": ctx, "chunks": chunks, "log": str(log.relative_to(ROOT))}
+           "ctx": ctx, "chunks": chunks, "log": log.relative_to(ROOT).as_posix()}
     if res["mean_kld"] is None:
         raise SystemExit(f"Không đọc được KLD. Xem {log} (base logits phải tính với cùng -c và cùng file văn bản).")
     return res
